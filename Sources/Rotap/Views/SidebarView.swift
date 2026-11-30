@@ -40,12 +40,24 @@ struct SidebarView: View {
             if let recording = library.recordings.first(where: { $0.url == selection }) { trash(recording) }
         }
         .overlay {
-            if library.recordings.isEmpty {
+            if library.recordings.isEmpty && !library.folderReadFailed {
                 Text("No Recordings Yet")
                     .font(.callout)
                     .foregroundStyle(.tertiary)
-            } else if !query.isEmpty && sections.isEmpty {
+            } else if !library.recordings.isEmpty && !query.isEmpty && sections.isEmpty {
                 ContentUnavailableView.search(text: query)
+            }
+        }
+        .safeAreaInset(edge: .top) {
+            if library.folderReadFailed {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Can’t read the recordings folder.", systemImage: "exclamationmark.triangle")
+                    Button("Try Again", action: library.reload)
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.vertical, 6)
             }
         }
     }
