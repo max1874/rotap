@@ -48,6 +48,7 @@ final class RecordingLibrary {
 
     private(set) var recordings: [Recording] = []
     private(set) var directory: URL?
+    private(set) var folderReadFailed = false
     /// The file currently being written; hidden until it is finalized.
     var activeRecording: URL? {
         didSet { if activeRecording != oldValue { scheduleReload() } }
@@ -60,9 +61,17 @@ final class RecordingLibrary {
     func watch(_ directory: URL) {
         guard directory != self.directory else { return }
         self.directory = directory
-        watcher?.cancel()
+        recordings = []
+        durations = [:]
+        folderReadFailed = false
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        reload()
+    }
 
+    func reload() {
+        guard let directory else { return }
+        watcher?.cancel()
+        watcher = nil
         let descriptor = open(directory.path, O_EVTONLY)
         if descriptor >= 0 {
             let source = DispatchSource.makeFileSystemObjectSource(
@@ -75,10 +84,6 @@ final class RecordingLibrary {
             source.resume()
             watcher = source
         }
-        reload()
-    }
-
-    func reload() {
         reloadTask?.cancel()
         reloadTask = Task { await performReload() }
     }
@@ -96,21 +101,27 @@ final class RecordingLibrary {
         guard let directory else { return }
         let hidden = activeRecording
         let known = durations
-        let (items, measured) = await Task.detached(priority: .utility) {
-            Self.scan(directory, hiding: hidden, knownDurations: known)
-        }.value
-        guard !Task.isCancelled else { return }
-        durations = measured
-        recordings = items
+        do {
+            let (items, measured) = try await Task.detached(priority: .utility) {
+                try Self.scan(directory, hiding: hidden, knownDurations: known)
+            }.value
+            guard !Task.isCancelled else { return }
+            durations = measured
+            recordings = items
+            folderReadFailed = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            folderReadFailed = true
+        }
     }
 
     nonisolated private static func scan(
         _ directory: URL, hiding hidden: URL?, knownDurations: [URL: (Date, TimeInterval)]
-    ) -> ([Recording], [URL: (Date, TimeInterval)]) {
+    ) throws -> ([Recording], [URL: (Date, TimeInterval)]) {
         let keys: [URLResourceKey] = [.creationDateKey, .contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
-        let urls = (try? FileManager.default.contentsOfDirectory(
+        let urls = try FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
-        )) ?? []
+        )
 
         var measured: [URL: (Date, TimeInterval)] = [:]
         let recordings = urls.compactMap { url -> Recording? in
